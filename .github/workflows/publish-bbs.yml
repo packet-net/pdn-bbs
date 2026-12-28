@@ -48,8 +48,23 @@ jobs:
           dotnet-version: 10.0.x
           cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: Directory.Packages.props
+      - name: Install gh if the runner lacks one
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if command -v gh >/dev/null 2>&1; then gh --version | head -1; exit 0; fi
+          v=2.107.0
+          sum=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+          d="$RUNNER_TEMP/gh"; mkdir -p "$d"
+          curl -fsSL -o "$d/gh.tgz" "https://github.com/cli/cli/releases/download/v${v}/gh_${v}_linux_amd64.tar.gz"
+          echo "${sum}  $d/gh.tgz" | sha256sum -c -
+          tar -xzf "$d/gh.tgz" -C "$d" --strip-components=1
+          echo "$d/bin" >> "$GITHUB_PATH"
+          "$d/bin/gh" --version | head -1
+
       - name: Check the tools this job needs
         run: scripts/ci-require-tools.sh dpkg-deb:dpkg python3 gh sha256sum:coreutils
+
 
       - id: v
         name: Resolve version
