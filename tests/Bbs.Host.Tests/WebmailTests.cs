@@ -2630,6 +2630,23 @@ public sealed class WebmailTests : IAsyncDisposable
     }
 
     [Fact]
+    public void Editor_YamlRoundTrip_QuotesNullLikeStringsAndPreservesTabs()
+    {
+        ClaimCallsign("tom", "G0SYS");
+        _store.UpsertPartner(new Partner
+        {
+            Call = "GB7BPQ",
+            ConnectScript = [new() { Expect = "null", Send = "\tBBS" }],
+        });
+
+        string yaml = Bbs.Host.Web.PartnerYaml.Serialize(_store.ListPartners());
+        IReadOnlyList<Partner> reparsed = Bbs.Host.Web.PartnerYaml.Parse(yaml);
+
+        Partner p = Assert.Single(reparsed);
+        Assert.Equal(new ConnectStep[] { new() { Expect = "null", Send = "\tBBS" } }, p.ConnectScript);
+    }
+
+    [Fact]
     public async Task Editor_ForwardedPrefixAndEmbed_AreThreadedThroughLinksAndForms()
     {
         ClaimCallsign("tom", "G0SYS");

@@ -4,10 +4,10 @@ on:
     branches: [main]
   pull_request:
 
-# `contents: write` is needed by the auto-release job (it cuts a GitHub Release on a
-# version bump landing on main). PRs never get it — the release job is push-to-main only.
+# Default read-only; the auto-release job opts in to contents: write and is
+# push-to-main only (pull_request runs never get write).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -132,7 +132,7 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: Directory.Packages.props
       - name: Check the tools this job needs
-        run: scripts/ci-require-tools.sh dpkg-deb:dpkg sha256sum:coreutils gh
+        run: scripts/ci-require-tools.sh dpkg-deb:dpkg python3:python3 sha256sum:coreutils gh
 
       - name: Build .debs (amd64 / arm64 / armhf)
         env:
@@ -141,6 +141,13 @@ jobs:
           for rid in linux-x64 linux-arm64 linux-arm; do
             scripts/build-deb.sh "$rid" "$VERSION"
           done
+
+      # Self-contained, so the runtime in each .deb is the runner's SDK's, and a stale runner ships
+      # old security fixes. Fail the release instead.
+      - name: Check the bundled .NET runtime is the latest patch
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+        run: python3 scripts/check-bundled-runtime.py artifacts/pdn-bbs_"${VERSION}"_*.deb
 
       - name: Checksum + create GitHub Release
         env:
@@ -153,3 +160,22 @@ jobs:
             --target "${{ github.sha }}" \
             --title "pdn-bbs v${VERSION}" \
             --generate-notes
+
+      - name: Tell the apt repo to rebuild
+        # Last, and only after gh release create has succeeded: packet-net/apt indexes whatever
+        # is on releases/latest when it runs, so dispatching before the assets exist would just
+        # make it re-index the previous release.
+        #
+        # A HARD requirement (Tom, 2026-09-18): if this repo cannot tell packet-net/apt about
+        # the release, the build fails rather than leaving apt stale until the next rebuild.
+        env:
+          GH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
+          TAG: v${{ needs.test.outputs.version }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::APT_DISPATCH_TOKEN is not visible to this repo - cannot notify packet-net/apt"
+            exit 1
+          fi
+          payload=$(printf '{"event_type":"release-published","client_payload":{"repo":"%s","tag":"%s"}}' \
+            "$GITHUB_REPOSITORY" "$TAG")
+          printf '%s' "$payload" | gh api -X POST repos/packet-net/apt/dispatches --input -
